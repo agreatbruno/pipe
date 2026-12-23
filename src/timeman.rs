@@ -163,29 +163,28 @@ impl TimeLimits {
             let usable = t.saturating_sub(overhead_ms);
             let default_horizon = 50u64.saturating_sub(u64::from(root_ply) / 4).clamp(20, 50);
             let horizon = movestogo.unwrap_or(default_horizon).clamp(1, 60);
-            let future_increments = my_inc_ms.saturating_mul(horizon.saturating_sub(1));
-            let reserve_overhead = overhead_ms.saturating_mul(horizon.saturating_add(2));
-            let projected_bank = t
-                .saturating_add(future_increments)
-                .saturating_sub(reserve_overhead)
-                .max(usable);
+            // Spend only the remaining usable clock plus half of the increments
+            // that may arrive before the next allocation horizon. The other half
+            // is deliberately excluded so blitz budgets do not rely on time that
+            // has not yet been received.
+            let inc_credit =
+                my_inc_ms.saturating_mul(horizon.saturating_sub(1)) / 2;
+            let projected_bank = usable.saturating_add(inc_credit);
             let per_move = projected_bank / horizon;
 
-            // Start conservatively, then allow a modest increase as the game
-            // advances. The hard limit always remains below usable clock time.
+            // A small progress adjustment lets later moves use a little more,
+            // but the optimum remains based on a conservative projected bank.
             let progress_permille = 880u64 + u64::from(root_ply.min(120)) * 2;
-            let optimum = per_move.saturating_mul(progress_permille) / 1_000;
-            // Preserve a small real search window when positive clock
-            // time remains, even if long-horizon overhead reserves round
-            // the calculated optimum down to zero.
-            //
-            // The emergency floor never exceeds 70% of usable time.
-            let hard_cap = usable.saturating_mul(70) / 100;
-            let hard = optimum
-                .saturating_mul(6)
-                .min(hard_cap)
-                .max(30u64.min(hard_cap));
-            let soft = optimum.min(hard).max(5u64.min(hard));
+            let optimum = (per_move.saturating_mul(progress_permille) / 1_000).max(1);
+
+            // Keep the hard stop at or below exactly 25% of usable clock.
+            // Duration division retains sub-millisecond precision, so even a
+            // positive 1-3 ms usable clock has a positive cap without violating
+            // the percentage invariant through integer-millisecond rounding.
+            let hard_cap = Duration::from_millis(usable) / 4;
+            let hard_target = Duration::from_millis(optimum.saturating_mul(3));
+            let hard = hard_target.max(Duration::from_millis(30)).min(hard_cap);
+            let soft = Duration::from_millis(optimum).min(hard);
 
             return Self {
                 start,
@@ -194,9 +193,9 @@ impl TimeLimits {
                 soft_limit: if exact_search_limit {
                     None
                 } else {
-                    Some(Duration::from_millis(soft))
+                    Some(soft)
                 },
-                hard_limit: Some(Duration::from_millis(hard)),
+                hard_limit: Some(hard),
                 max_depth: depth.unwrap_or((MAX_PLY - 4) as i32),
                 max_nodes: nodes,
                 infinite: false,
@@ -343,12 +342,12 @@ mod tests {
         let limits =
             TimeLimits::from_uci_at_ply(Some(100), 0, None, None, None, None, false, 0, 50);
 
-        assert_eq!(limits.soft_limit, Some(Duration::from_millis(5)));
-        assert_eq!(limits.hard_limit, Some(Duration::from_millis(30)));
+        assert_eq!(limits.soft_limit, Some(Duration::from_millis(1)));
+        assert_eq!(limits.hard_limit, Some(Duration::from_micros(12_500)));
 
         // A 100 ms clock with 50 ms overhead leaves 50 ms usable.
-        // The hard budget must remain inside the 70% safety ceiling.
-        assert!(limits.hard_limit.unwrap() <= Duration::from_millis(35));
+        // The hard budget must remain at or below 25% of usable time.
+        assert!(limits.hard_limit.unwrap() <= Duration::from_millis(50) / 4);
 
         // With no usable time, the emergency floor must remain zero.
         let exhausted =
@@ -356,6 +355,50 @@ mod tests {
 
         assert_eq!(exhausted.soft_limit, Some(Duration::ZERO));
         assert_eq!(exhausted.hard_limit, Some(Duration::ZERO));
+    }
+
+
+    #[test]
+    fn clock_budgets_preserve_all_required_invariants() {
+        for usable in 1..=2_000 {
+            let limits = TimeLimits::from_uci_at_ply(
+                Some(usable + 25),
+                1_000,
+                None,
+                None,
+                None,
+                None,
+                false,
+                0,
+                25,
+            );
+            let hard = limits.hard_limit.unwrap();
+            let cap = Duration::from_millis(usable) / 4;
+            assert!(hard <= cap, "usable={usable} hard={hard:?} cap={cap:?}");
+            assert!(hard > Duration::ZERO, "usable={usable} must have a positive sub-ms budget");
+            let soft = limits.soft_limit.unwrap();
+            assert!(soft <= hard, "usable={usable} soft={soft:?} hard={hard:?}");
+        }
+    }
+
+    #[test]
+    fn three_plus_one_with_fifteen_seconds_left_keeps_a_bounded_budget() {
+        let limits = TimeLimits::from_uci_at_ply(
+            Some(15_000),
+            1_000,
+            None,
+            None,
+            None,
+            None,
+            false,
+            0,
+            50,
+        );
+        let hard = limits.hard_limit.unwrap();
+        assert!(hard > Duration::ZERO);
+        assert!(hard <= Duration::from_millis(14_950) / 4);
+        assert!(limits.soft_limit.unwrap() <= hard);
+        assert!(limits.soft_limit.unwrap() >= Duration::from_millis(1));
     }
 
     #[test]
@@ -404,7 +447,7 @@ mod tests {
         let early =
             TimeLimits::from_uci_at_ply(Some(180_000), 0, None, None, None, None, false, 0, 50);
         assert_eq!(early.soft_limit, Some(Duration::from_millis(3_167)));
-        assert_eq!(early.hard_limit, Some(Duration::from_millis(19_002)));
+        assert_eq!(early.hard_limit, Some(Duration::from_millis(9_501)));
 
         let later =
             TimeLimits::from_uci_at_ply(Some(180_000), 0, None, None, None, None, false, 80, 50);
@@ -420,8 +463,8 @@ mod tests {
     fn increment_is_budgeted_without_spending_the_whole_clock_now() {
         let limits =
             TimeLimits::from_uci_at_ply(Some(601_000), 1_000, None, None, None, None, false, 0, 50);
-        assert_eq!(limits.soft_limit, Some(Duration::from_millis(11_394)));
-        assert_eq!(limits.hard_limit, Some(Duration::from_millis(68_364)));
+        assert_eq!(limits.soft_limit, Some(Duration::from_millis(11_007)));
+        assert_eq!(limits.hard_limit, Some(Duration::from_millis(33_021)));
     }
 
     #[test]

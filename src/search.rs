@@ -31,10 +31,12 @@ const MAX_CHECK_EXTENSIONS_PER_LINE: u8 = 2;
 // Re-search an LMR result that lands close to alpha: reduced fail-lows can
 // otherwise hide moves whose full-depth score would improve the bound.
 const LMR_RESEARCH_MARGIN_CP: i32 = 50;
+const INITIAL_ASPIRATION_DELTA_CP: i32 = 8;
+const MAX_ASPIRATION_FAILURES: u8 = 4;
 // SEE pruning is deliberately more permissive in the principal variation so
 // exchanges that are material-losing but tactically justified are not hidden.
-const PV_QSEARCH_SEE_THRESHOLD: i32 = -400;
-const NON_PV_QSEARCH_SEE_THRESHOLD: i32 = -80;
+const PV_QSEARCH_SEE_THRESHOLD: i32 = -200;
+const NON_PV_QSEARCH_SEE_THRESHOLD: i32 = -100;
 // A PV quiescence line may include quiet checks for its first three plies.
 // This is bounded to expose forcing sacrificial attacks without opening an
 // unbounded quiet-check tree.
@@ -119,6 +121,47 @@ fn qsearch_prunes_move(
 #[inline(always)]
 fn should_research_lmr(reduced_score: i32, alpha: i32, reduction: i32) -> bool {
     reduction > 0 && reduced_score > alpha - LMR_RESEARCH_MARGIN_CP
+}
+
+#[inline(always)]
+fn constrain_lmr_reduction(
+    reduction: i32,
+    is_quiet: bool,
+    is_pv: bool,
+    is_promotion: bool,
+) -> i32 {
+    if !is_quiet || is_promotion || is_pv {
+        0
+    } else {
+        reduction.max(0)
+    }
+}
+
+#[inline]
+fn is_legal_root_move(
+    board: &mut Board,
+    candidate: Move,
+    root_moves: Option<&[Move]>,
+    ctx: &SearchContext,
+) -> bool {
+    if candidate.is_null()
+        || root_moves.map_or(false, |allowed| !allowed.contains(&candidate))
+    {
+        return false;
+    }
+
+    let mut list = MoveList::new();
+    generate_pseudo_legal(board, &ctx.attacks, &mut list);
+    if !list.as_slice().contains(&candidate) {
+        return false;
+    }
+
+    if let Some(undo) = board.make_move(candidate, &ctx.zobrist, &ctx.attacks, &ctx.pst) {
+        board.unmake_move(candidate, undo, &ctx.zobrist, &ctx.pst);
+        true
+    } else {
+        false
+    }
 }
 
 #[inline(always)]
@@ -901,6 +944,10 @@ impl SearchWorker {
         self.decay_history();
 
         let mut best_move = Move::NULL;
+        // Preserve the last fully completed root PV. An interrupted iteration
+        // may have partially overwritten pv_table while exploring its first move.
+        let mut completed_root_pv = [Move::NULL; MAX_PLY];
+        let mut completed_root_pv_len = 0usize;
         let mut prev_best = Move::NULL;
         let mut last_score = 0i32;
         let mut has_last_score = false;
@@ -938,7 +985,8 @@ impl SearchWorker {
 
             let mut alpha = -INF;
             let mut beta = INF;
-            let mut delta = 20i32;
+            let mut delta = INITIAL_ASPIRATION_DELTA_CP;
+            let mut aspiration_failures = 0u8;
 
             if depth >= 4 && last_score.abs() < MATE_BOUND {
                 alpha = (last_score - delta).max(-INF);
@@ -955,22 +1003,36 @@ impl SearchWorker {
                     beta = (alpha + beta) / 2;
                     alpha = (alpha - delta).max(-INF);
                     delta = (delta + delta / 2).min(INF);
+                    aspiration_failures = aspiration_failures.saturating_add(1);
+                    if aspiration_failures >= MAX_ASPIRATION_FAILURES {
+                        alpha = -INF;
+                        beta = INF;
+                    }
                     continue;
                 }
                 if score >= beta && beta < INF {
                     beta = (beta + delta).min(INF);
                     delta = (delta + delta / 2).min(INF);
+                    aspiration_failures = aspiration_failures.saturating_add(1);
+                    if aspiration_failures >= MAX_ASPIRATION_FAILURES {
+                        alpha = -INF;
+                        beta = INF;
+                    }
                     continue;
                 }
                 break;
             }
 
-            if self.stopped && depth > 1 {
+            // A depth-1 search is not special: never publish a partial
+            // result or its PV when any node in the iteration was interrupted.
+            if self.stopped {
                 break;
             }
-            if !self.stopped {
-                self.completed_depth = depth;
-            }
+            self.completed_depth = depth;
+            completed_root_pv_len = self.pv_len[0].min(MAX_PLY);
+            completed_root_pv.fill(Move::NULL);
+            completed_root_pv[..completed_root_pv_len]
+                .copy_from_slice(&self.pv_table[0][..completed_root_pv_len]);
 
             // Compare with the immediately preceding completed depth. Only a
             // deterioration extends the soft budget; a tactical improvement is
@@ -1052,6 +1114,34 @@ impl SearchWorker {
             depth += 1;
         }
 
+        // Restore the last complete PV after an aborted iteration. It is also
+        // the source for the UCI ponder move and must not leak partial branches.
+        self.pv_table[0].fill(Move::NULL);
+        self.pv_table[0][..completed_root_pv_len]
+            .copy_from_slice(&completed_root_pv[..completed_root_pv_len]);
+        self.pv_len[0] = completed_root_pv_len;
+
+        // If no iteration completed, use a legal TT root move before generating
+        // a deterministic legal fallback. The root restriction also applies to
+        // this TT candidate.
+        if best_move.is_null() {
+            if let Some(entry) = ctx.tt.probe(board.hash) {
+                if is_legal_root_move(
+                    board,
+                    entry.best_move,
+                    self.root_moves.as_deref(),
+                    ctx,
+                ) {
+                    best_move = entry.best_move;
+                }
+            }
+        }
+
+        // Release-build safety net: do not return a stale, illegal, or disallowed
+        // move even if a future search change violates an internal invariant.
+        if !is_legal_root_move(board, best_move, self.root_moves.as_deref(), ctx) {
+            best_move = Move::NULL;
+        }
         if best_move.is_null() {
             let mut list = MoveList::new();
             generate_pseudo_legal(board, &ctx.attacks, &mut list);
@@ -1071,7 +1161,15 @@ impl SearchWorker {
             }
         }
 
-        best_move
+        // Empty root restrictions and terminal positions legitimately return
+        // NULL; every non-null move is revalidated immediately before return.
+        if !best_move.is_null()
+            && !is_legal_root_move(board, best_move, self.root_moves.as_deref(), ctx)
+        {
+            Move::NULL
+        } else {
+            best_move
+        }
     }
 
     #[inline(always)]
@@ -1363,7 +1461,8 @@ impl SearchWorker {
             && static_eval >= beta
             && has_null_move_material(board)
         {
-            let r = (3 + depth / 5 + ((static_eval - beta) / 220).min(2)).min(depth - 1);
+            let eval_excess = ((static_eval - beta).max(0) / 215).min(7);
+            let r = (5 + depth / 3 + eval_excess).min(depth - 1);
             self.move_stack[ply] = PrevMoveInfo::default();
             self.prepare_child_check_extensions(ply, in_check, extend_current_check);
             let undo = board.make_null_move(&ctx.zobrist);
@@ -1412,7 +1511,8 @@ impl SearchWorker {
 
         // ProbCut mais seguro (depth >= 6, margem 220)
         if !is_pv && !in_check && !in_singular && depth >= 6 && beta.abs() < MATE_BOUND {
-            let pc_beta = beta + 220;
+            let pc_margin = if improving { 140 } else { 175 };
+            let pc_beta = beta + pc_margin;
             let mut noisy = MoveList::new();
             generate_noisy(board, &ctx.attacks, &mut noisy);
             let mut n_scores = [0i32; MAX_MOVES];
@@ -1572,7 +1672,9 @@ impl SearchWorker {
                     && !quiet_move_attacks_enemy_king_zone
                     && depth <= 4
                     && alpha.abs() < MATE_BOUND
-                    && static_eval + 115 + 120 * depth <= alpha
+                    && static_eval
+                        + (95 + 110 * depth - if improving { 55 } else { 0 })
+                        <= alpha
                 {
                     #[cfg(feature = "trace-search")]
                     self.trace_event(TraceEvent::Futility);
@@ -1670,6 +1772,12 @@ impl SearchWorker {
                         reduction -= hist / 6000;
                     }
                     reduction = reduction.clamp(0, (new_depth - 1).max(0));
+                    reduction = constrain_lmr_reduction(
+                        reduction,
+                        is_quiet,
+                        is_pv,
+                        mv.is_promo(),
+                    );
                     reduction = limit_king_ring_quiet_lmr_reduction(
                         reduction,
                         is_quiet,
@@ -1756,7 +1864,7 @@ impl SearchWorker {
                     }
 
                     if alpha >= beta {
-                        let bonus = (depth * depth * 12).min(1600);
+                        let bonus = (150 * depth - 85).clamp(1, 1337);
                         if mv.is_capture() {
                             self.update_cap_history(moving_p, mv.to() as usize, cap_vic, bonus);
                             for k in 0..caps_count.saturating_sub(1) {

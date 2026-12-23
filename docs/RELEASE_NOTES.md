@@ -1,13 +1,15 @@
-# Pipe 1 v1.0.0 — release notes
+# Pipe 1 — release notes
 
 ## Summary
 
-Pipe 1 `v1.0.0` is the first stable release of the Pipe 1 UCI chess engine
-(Cargo package `pipe-1` version `1.0.0`). The engine is implemented in Rust
-and includes alpha-beta search, a modular classical evaluation, and an
-optional PNUE v2/v3 neural network runtime.
+Pipe 1 is the first stable release of the Pipe 1 UCI chess engine (Cargo
+package `pipe-1`). The engine is implemented in Rust and includes alpha-beta
+search, a modular classical evaluation, and an optional PNUE v2/v3 neural
+network runtime.
 
 - Public engine identity: `Pipe 1`
+- Release tag: `pipe-1`
+- Recommended download asset: `pipe-1.zip`
 - Release executable after a local build: `target/release/pipe-1`
 - Default evaluation: classical (`UseNN=false`)
 - Default network path option: `pipe.nnue` (no trained weights included)
@@ -59,9 +61,11 @@ rating, playing strength, or superiority is claimed.
 - `UseNN` is `false` by default. Exported networks are not activated
   automatically; the chosen filename/path must match `NNPath` when enabling
   `UseNN=true`.
-- No PGNs, datasets, checkpoints, trained NNUE weights, compiled binaries, or
-  local validation logs/reports are attached to this release. Source archives
-  are generated automatically by GitHub from the tagged commit.
+- The recommended clean source distribution is the `pipe-1.zip` asset attached
+  to the `pipe-1` release. It contains no PGNs, datasets, checkpoints, trained
+  NNUE weights, compiled binaries, local validation logs/reports, or `.git`
+  directory. GitHub's automatically generated source archives are also
+  available on the release page.
 - External tactical and conversion suites referenced by scripts are not
   bundled; each source remains subject to its own license.
 

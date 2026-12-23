@@ -12,8 +12,8 @@ for previous names/versions.
 - Public name: `Pipe 1`
 - Technical identifier: `pipe-1`
 - Cargo package: `pipe-1`
-- Release tag: `pipe-1`
-- Recommended download asset: `pipe-1.zip`
+- Release tag: `1`
+- Automatic source archives: `pipe-1.zip` and `pipe-1.tar.gz`
 - Executable: `target/release/pipe-1`
 - UCI identification: `id name Pipe 1`
 - UCI author identification: `Pipe 1`

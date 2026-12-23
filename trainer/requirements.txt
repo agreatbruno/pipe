@@ -1,0 +1,4 @@
+# Bibliotecas auxiliares leves; PyTorch é instalado separadamente para escolher
+# explicitamente a build CPU e evitar dependências CUDA em máquinas sem GPU.
+numpy>=1.26
+python-chess>=1.999

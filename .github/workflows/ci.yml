@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run release tests
+        run: CARGO_BUILD_JOBS=2 cargo test --release --locked -- --test-threads=2
+
+      - name: Build release
+        run: CARGO_BUILD_JOBS=2 cargo build --release --locked
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r trainer/requirements.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Check Python and shell syntax
+        run: |
+          python -m py_compile scripts/*.py trainer/*.py
+          for file in scripts/*.sh; do bash -n "$file"; done
+
+      - name: Run trainer and script tests
+        run: |
+          python scripts/test_uci_process.py
+          python trainer/test_pipeline.py
+          python trainer/test_resume.py
+          python trainer/test_e2e_synthetic.py
+          python trainer/test_position_filters.py
+          python trainer/test_compare_teacher_labels.py
+          python trainer/test_extract_pgn.py
+          python trainer/test_parallel_labeler.py
+          python trainer/test_extract_parallel.py
+          python trainer/test_phase.py
+          python trainer/test_phase_balance.py
+          python trainer/test_sampling.py
+          python trainer/test_single_file_dataset.py

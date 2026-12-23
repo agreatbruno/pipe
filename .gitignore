@@ -1,0 +1,42 @@
+# Local environments and build output
+/.venv/
+/target/
+
+# Local validation logs, reports, and machine-specific configuration
+/logs/
+/reports/
+/config.json
+
+# Network training data, checkpoints, and resumable work directories
+/data/
+/checkpoints/
+*.work/
+
+# Python caches and bytecode
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and environment files
+.env
+.env.*
+
+# Generated networks, training artifacts, and archives
+*.nnue
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.npz
+*.npy
+*.jsonl
+*.zip
+*.7z
+*.tar
+*.tar.gz
+
+# Downloaded external test suites (legitimate tracked fixtures stay versioned)
+tests/tactical/downloaded/

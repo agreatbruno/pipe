@@ -5,15 +5,22 @@
 # Pipe 1
 
 [![CI](https://github.com/agreatbruno/pipe/actions/workflows/ci.yml/badge.svg)](https://github.com/agreatbruno/pipe/actions/workflows/ci.yml)
+[![Release: pipe-1](https://img.shields.io/badge/release-pipe--1-blue)](https://github.com/agreatbruno/pipe/releases/tag/pipe-1)
 ![Rust](https://img.shields.io/badge/Rust-stable-orange?logo=rust)
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)
 
 Pipe 1 is a UCI chess engine written in Rust, with alpha-beta search, its own
 classical evaluation, and an optional PNUE v2/v3 neural network runtime.
 **Pipe 1 is the first official release and the single public identity of this
-project.** The project, Cargo package `pipe-1` version `1.0.0`, executable,
-UCI identification, and documentation all use Pipe 1. The current release is
-the stable version `v1.0.0`.
+project.** The project name, Cargo package `pipe-1`, executable, UCI
+identification, and documentation all use Pipe 1. The current stable release
+is tagged `pipe-1`.
+
+The recommended distribution is [`pipe-1.zip`](https://github.com/agreatbruno/pipe/releases/download/pipe-1/pipe-1.zip),
+a clean source export attached to the [`pipe-1` release](https://github.com/agreatbruno/pipe/releases/tag/pipe-1).
+GitHub also provides automatically generated "Source code" zip and tar.gz
+links on the release page; those are separate from the recommended
+`pipe-1.zip` asset.
 
 No Elo rating, playing strength, or superiority is claimed. Any search or
 evaluation change should be validated with regression tests, tactical suites,

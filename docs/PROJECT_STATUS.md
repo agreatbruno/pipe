@@ -1,7 +1,7 @@
 # Pipe 1 — technical report
 
 This document defines the official identity of the project: **Pipe 1 is the
-first official version**, and the only public name of the engine is Pipe 1.
+first official release**, and the only public name of the engine is Pipe 1.
 The project, Cargo package, executable, UCI identification, and documentation
 use this identity. The distribution contains no history files or documentation
 for previous names/versions.
@@ -9,7 +9,11 @@ for previous names/versions.
 ## Identity
 
 - Project/folder: `Pipe-1/`
-- Cargo package: `pipe-1`, semantic version `1.0.0`
+- Public name: `Pipe 1`
+- Technical identifier: `pipe-1`
+- Cargo package: `pipe-1`
+- Release tag: `pipe-1`
+- Recommended download asset: `pipe-1.zip`
 - Executable: `target/release/pipe-1`
 - UCI identification: `id name Pipe 1`
 - UCI author identification: `Pipe 1`
